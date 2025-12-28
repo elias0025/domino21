@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dominó Online - Snake Layout</title>
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #2c3e50;
+            --table-color: #27ae60;
+            --tile-bg: #ecf0f1;
+            --tile-dot: #2c3e50;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            background-color: var(--bg-color);
+            color: white;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* --- TELA DE LOGIN --- */
+        #login-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+        }
+        
+        input, button {
+            padding: 10px 20px;
+            margin: 10px;
+            font-size: 16px;
+            border-radius: 5px;
+            border: none;
+        }
+        
+        button {
+            background-color: #3498db;
+            color: white;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+        
+        button:hover { background-color: #2980b9; }
+
+        /* --- HUD DO JOGO --- */
+        #game-ui {
+            display: none; /* Escondido até logar */
+            flex-direction: column;
+            height: 100%;
+        }
+
+        #top-bar {
+            padding: 10px;
+            background: #34495e;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        #status-msg { font-weight: bold; color: #f1c40f; }
+
+        /* --- TABULEIRO (Área de Rolagem) --- */
+        #board-container {
+            flex-grow: 1;
+            background-color: var(--table-color);
+            position: relative;
+            overflow: auto; /* Permite rolagem */
+            cursor: grab;
+            box-shadow: inset 0 0 50px rgba(0,0,0,0.5);
+        }
+
+        #board-content {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform-origin: top left;
+            /* Tamanho virtual grande para permitir expansão */
+            width: 3000px; 
+            height: 3000px;
+        }
+
+        /* --- PEÇAS --- */
+        .tile {
+            width: 40px;
+            height: 80px;
+            background-color: var(--tile-bg);
+            border-radius: 4px;
+            box-shadow: 2px 2px 5px rgba(0,0,0,0.4);
+            position: absolute;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            border: 1px solid #bdc3c7;
+            box-sizing: border-box;
+            transition: all 0.3s ease;
+        }
+
+        .tile.horizontal {
+            width: 80px;
+            height: 40px;
+            flex-direction: row;
+        }
+
+        .tile-half {
+            flex: 1;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            grid-template-rows: repeat(3, 1fr);
+            padding: 2px;
+            place-items: center;
+        }
+
+        .tile.horizontal .tile-half {
+            border-left: 1px solid #ccc;
+        }
+        .tile:not(.horizontal) .tile-half:first-child {
+            border-bottom: 1px solid #ccc;
+        }
+
+        .dot {
+            width: 6px;
+            height: 6px;
+            background-color: var(--tile-dot);
+            border-radius: 50%;
+        }
+
+        /* --- MÃO DO JOGADOR --- */
+        #player-hand {
+            height: 120px;
+            background: #2c3e50;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            padding: 10px;
+            overflow-x: auto;
+            border-top: 2px solid #34495e;
+        }
+
+        .hand-tile {
+            position: relative; /* Reset position for hand */
+            cursor: pointer;
+            width: 30px; height: 60px; /* Menor na mão */
+            margin: 0 5px;
+            background: #fff;
+            display: flex;
+            flex-direction: column;
+            border-radius: 3px;
+        }
+        
+        .hand-tile:hover {
+            transform: translateY(-10px);
+            border: 2px solid #f1c40f;
+        }
+
+        /* Notificações */
+        .toast {
+            position: fixed;
+            bottom: 140px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.8);
+            padding: 10px 20px;
+            border-radius: 20px;
+            opacity: 0;
+            transition: opacity 0.5s;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="login-screen">
+        <h1 style="color:white; margin-bottom: 5px;">Dominó Online</h1>
+        <p style="color:#bdc3c7; margin-bottom: 20px;">Jogue com até 4 amigos via GitHub</p>
+        
+        <input type="text" id="username" placeholder="Seu Nome" maxlength="10">
+        
+        <div id="initial-buttons">
+            <button onclick="createRoom()">Criar Sala</button>
+        </div>
+        <div id="join-buttons" style="display:none">
+            <p style="color:white">Você foi convidado para uma sala!</p>
+            <button onclick="joinRoom()">Entrar na Sala</button>
+        </div>
+        <p id="loading-msg" style="color:#f1c40f; display:none;">Conectando...</p>
+    </div>
+
+    <div id="game-ui">
+        <div id="top-bar">
+            <div id="room-info">Sala: <span id="room-id-display">...</span> <button onclick="copyLink()" style="padding:2px 8px; font-size:12px;">Copiar Link</button></div>
+            <div id="status-msg">Aguardando jogadores...</div>
+            <div id="players-list">Jogadores: 0/4</div>
+        </div>
+
+        <div id="board-container">
+            <div id="board-content"></div>
+        </div>
+
+        <div id="player-hand">
+            </div>
+    </div>
+
+    <div id="toast" class="toast">Mensagem</div>
+
+<script>
+    // --- LÓGICA DE REDE E ESTADO ---
+    const peer = new Peer(null, { debug: 1 }); // Usa o servidor cloud público do PeerJS
+    let conn = null;
+    let myId = null;
+    let hostId = null;
+    let isHost = false;
+    let connections = []; // Apenas para o Host
+    
+    // Estado do Jogo
+    let gameState = {
+        players: [], // {id, name, handCount}
+        board: [], // {v1, v2, x, y, rotation} - Coordenadas virtuais
+        currentTurnIndex: 0,
+        gameStarted: false,
+        deck: []
+    };
+    
+    let myHand = [];
+    let myName = "";
+
+    // Parse URL para ver se é convite
+    const urlParams = new URLSearchParams(window.location.search);
+    const roomParam = urlParams.get('room');
+
+    peer.on('open', (id) => {
+        myId = id;
+        document.getElementById('loading-msg').style.display = 'none';
+        
+        if (roomParam) {
+            hostId = roomParam;
+            document.getElementById('initial-buttons').style.display = 'none';
+            document.getElementById('join-buttons').style.display = 'block';
+        } else {
+            isHost = true;
+            hostId = myId;
+        }
+    });
+
+    peer.on('connection', (c) => {
+        // Lógica do Host recebendo conexões
+        if (isHost) {
+            c.on('open', () => {
+                c.on('data', (data) => handleDataHost(c, data));
+            });
+            connections.push(c);
+        }
+    });
+
+    // --- FUNÇÕES DE CONEXÃO ---
+
+    function createRoom() {
+        myName = document.getElementById('username').value;
+        if (!myName) return alert("Digite um nome!");
+        
+        startGameUI();
+        gameState.players.push({ id: myId, name: myName, handCount: 0 });
+        updateStatus("Aguardando oponentes...");
+        
+        // Copia link automaticamente
+        copyLink();
+    }
+
+    function joinRoom() {
+        myName = document.getElementById('username').value;
+        if (!myName) return alert("Digite um nome!");
+
+        conn = peer.connect(hostId);
+        conn.on('open', () => {
+            startGameUI();
+            conn.send({ type: 'JOIN', name: myName });
+            
+            conn.on('data', (data) => handleDataClient(data));
+        });
+        conn.on('error', (err) => alert("Erro ao conectar: " + err));
+    }
+
+    function startGameUI() {
+        document.getElementById('login-screen').style.display = 'none';
+        document.getElementById('game-ui').style.display = 'flex';
+        document.getElementById('room-id-display').innerText = hostId.substring(0, 5) + '...';
+        
+        // Se for host e tiver pelo menos 2 jogadores, mostra botão de iniciar (simulado)
+        if (isHost) checkStartCondition();
+    }
+
+    function copyLink() {
+        const url = window.location.href.split('?')[0] + '?room=' + hostId;
+        navigator.clipboard.writeText(url).then(() => showToast("Link copiado!"));
+    }
+
+    function checkStartCondition() {
+        if (isHost && gameState.players.length >= 2 && !gameState.gameStarted) {
+            // Adiciona botão "Iniciar Jogo" na barra se não tiver
+            if(!document.getElementById('btn-start')) {
+                const btn = document.createElement('button');
+                btn.id = 'btn-start';
+                btn.innerText = "Iniciar Jogo";
+                btn.onclick = initializeGame;
+                btn.style.padding = "5px";
+                document.getElementById('top-bar').appendChild(btn);
+            }
+        }
+    }
+
+    // --- LÓGICA DO JOGO (HOST) ---
+
+    function initializeGame() {
+        if (!isHost) return;
+        gameState.gameStarted = true;
+        gameState.board = [];
+        gameState.deck = generateDeck();
+        gameState.currentTurnIndex = 0; // Começa pelo Host por simplificação
+        
+        const btn = document.getElementById('btn-start');
+        if(btn) btn.remove();
+
+        // Distribui 7 peças para cada jogador
+        gameState.players.forEach(p => {
+            const hand = [];
+            for(let i=0; i<7; i++) {
+                if(gameState.deck.length > 0) hand.push(gameState.deck.pop());
+            }
+            // Envia mão para o jogador específico
+            if (p.id === myId) {
+                myHand = hand;
+                renderHand();
+            } else {
+                const conn = connections.find(c => c.peer === p.id);
+                if(conn) conn.send({ type: 'START_HAND', hand: hand });
+            }
+            p.handCount = hand.length;
+        });
+
+        broadcastState();
+    }
+
+    function generateDeck() {
+        const deck = [];
+        for (let i = 0; i <= 6; i++) {
+            for (let j = i; j <= 6; j++) {
+                deck.push({ v1: i, v2: j });
+            }
+        }
+        // Embaralhar Fisher-Yates
+        for (let i = deck.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [deck[i], deck[j]] = [deck[j], deck[i]];
+        }
+        return deck;
+    }
+
+    function handleDataHost(conn, data) {
+        if (data.type === 'JOIN') {
+            if (gameState.players.length >= 4 || gameState.gameStarted) {
+                conn.send({ type: 'ERROR', msg: 'Sala cheia ou jogo em andamento' });
+                return;
+            }
+            gameState.players.push({ id: conn.peer, name: data.name, handCount: 0 });
+            broadcastState();
+            checkStartCondition();
+        } else if (data.type === 'PLAY_MOVE') {
+            processMove(data.piece, data.side, conn.peer);
+        }
+    }
+
+    function broadcastState() {
+        const stateMsg = {
+            type: 'UPDATE_STATE',
+            board: gameState.board,
+            players: gameState.players,
+            turnIndex: gameState.currentTurnIndex
+        };
+        // Envia para todos os clientes
+        connections.forEach(c => c.send(stateMsg));
+        // Atualiza UI do Host
+        updateUI();
+    }
+
+    // --- LÓGICA DO JOGO (CLIENTE) ---
+
+    function handleDataClient(data) {
+        if (data.type === 'START_HAND') {
+            myHand = data.hand;
+            renderHand();
+        } else if (data.type === 'UPDATE_STATE') {
+            gameState.board = data.board;
+            gameState.players = data.players;
+            gameState.currentTurnIndex = data.turnIndex;
+            updateUI();
+        } else if (data.type === 'ERROR') {
+            alert(data.msg);
+        }
+    }
+
+    // --- MOTOR DE REGRAS E LAYOUT (CORE) ---
+
+    function processMove(piece, side, playerId) {
+        // Validação básica de turno
+        if (gameState.players[gameState.currentTurnIndex].id !== playerId) return;
+
+        // Lógica de conectar
+        // side: 'left' ou 'right' (pontas do jogo)
+        // Se tabuleiro vazio, apenas coloca
+        if (gameState.board.length === 0) {
+            gameState.board.push({ v1: piece.v1, v2: piece.v2, owner: playerId });
+        } else {
+            // Lógica simplificada de encaixe (Host verifica)
+            const leftEnd = gameState.board[0].v1; // Valor exposto na esquerda
+            const rightEnd = gameState.board[gameState.board.length-1].v2; // Valor exposto na direita
+            
+            // Necessário verificar rotação/inversão da peça para encaixar
+            let finalPiece = { ...piece, owner: playerId };
+            
+            if (side === 'left') {
+                if (piece.v2 === leftEnd) { /* ok */ }
+                else if (piece.v1 === leftEnd) { finalPiece.v1 = piece.v2; finalPiece.v2 = piece.v1; } // Inverte
+                else return; // Inválido
+                gameState.board.unshift(finalPiece);
+            } else {
+                if (piece.v1 === rightEnd) { /* ok */ }
+                else if (piece.v2 === rightEnd) { finalPiece.v1 = piece.v2; finalPiece.v2 = piece.v1; } // Inverte
+                else return; // Inválido
+                gameState.board.push(finalPiece);
+            }
+        }
+
+        // Atualiza contagem de mão
+        const p = gameState.players.find(pl => pl.id === playerId);
+        if(p) p.handCount--;
+
+        // Próximo turno
+        gameState.currentTurnIndex = (gameState.currentTurnIndex + 1) % gameState.players.length;
+        
+        broadcastState();
+    }
+
+    function hostPlayMove(piece, side) {
+        // Remove da mão local do host e processa
+        const idx = myHand.findIndex(p => (p.v1 === piece.v1 && p.v2 === piece.v2));
+        if (idx > -1) myHand.splice(idx, 1);
+        renderHand();
+        processMove(piece, side, myId);
+    }
+
+    function clientPlayMove(piece, side) {
+        // Remove da mão local e envia requisição
+        const idx = myHand.findIndex(p => (p.v1 === piece.v1 && p.v2 === piece.v2));
+        if (idx > -1) myHand.splice(idx, 1);
+        renderHand();
+        conn.send({ type: 'PLAY_MOVE', piece: piece, side: side });
+    }
+
+    // --- RENDERIZAÇÃO INTELIGENTE (SNAKE LAYOUT) ---
+
+    function updateUI() {
+        // Atualiza lista de jogadores e turno
+        const pList = gameState.players.map((p, i) => {
+            const isTurn = i === gameState.currentTurnIndex;
+            return `<span style="${isTurn ? 'color:#f1c40f;font-weight:bold' : ''}">${p.name} (${p.handCount})</span>`;
+        }).join(' | ');
+        document.getElementById('players-list').innerHTML = pList;
+
+        const currentPlayer = gameState.players[gameState.currentTurnIndex];
+        const status = currentPlayer ? `Vez de: ${currentPlayer.name}` : "Aguardando início";
+        updateStatus(status);
+
+        renderBoardSnake();
+    }
+
+    function renderBoardSnake() {
+        const container = document.getElementById('board-content');
+        container.innerHTML = '';
+        
+        if (gameState.board.length === 0) return;
+
+        // Dimensões
+        const TILE_L = 80; // Comprimento
+        const TILE_W = 40; // Largura
+        const GAP = 2;
+        
+        // Limite da viewport visível (para dobrar)
+        // Usamos um valor fixo seguro ou calculamos baseado na janela
+        const VIEWPORT_WIDTH = window.innerWidth - 40; 
+        const START_X = 0; // Centralizado via CSS translate
+        const START_Y = 0;
+
+        // Algoritmo de renderização Snake
+        // A lógica real de coordenadas é complexa. 
+        // Vamos simplificar: O tabuleiro lógico é uma linha reta.
+        // O renderizador pega essa linha reta e a desenha em cobra.
+        
+        let curX = 0;
+        let curY = 0;
+        let direction = 1; // 1 = Direita, -1 = Esquerda
+        let currentRowWidth = 0;
+
+        // Para centralizar a primeira peça, começamos desenhando "virtualmente"
+        // Mas para simplificar visualmente, vamos desenhar peça por peça.
+        
+        // Estratégia: Começar no meio da tela. Ir para direita.
+        // Se atingir borda, descer (Peça curva ou rotação), inverter direção.
+        
+        // O array gameState.board está ordenado da esquerda (0) para direita (N).
+        // Vamos renderizar sempre da Esquerda para Direita visualmente, mas precisamos saber onde "dobrar".
+        // Devido à complexidade de inserção nas duas pontas em Snake, 
+        // vamos redesenhar tudo baseado em um fluxo contínuo.
+        
+        // Encontrar o "centro" lógico do array não ajuda tanto quanto simplesmente desenhar.
+        // Vamos definir que o índice 0 é o topo-esquerda (ou centro) e a cobra cresce.
+        // Se adicionamos no início (unshift), visualmente precisariamos recalcular tudo.
+        // TRUQUE: Renderizamos tudo relativo ao índice 0 na posição (0,0).
+        
+        let htmlBuffer = '';
+        
+        // Variáveis de "Turtle Graphics"
+        let x = 0;
+        let y = 0;
+        let dir = 'RIGHT'; // RIGHT, DOWN_R, LEFT, DOWN_L
+        
+        // Limites para dobrar
+        const LIMIT_X_RIGHT = VIEWPORT_WIDTH / 2;
+        const LIMIT_X_LEFT = -VIEWPORT_WIDTH / 2;
+
+        gameState.board.forEach((piece, index) => {
+            let isDouble = piece.v1 === piece.v2;
+            let rotation = 0; // 0 = Deitado, 90 = Em pé
+            
+            // Definindo rotação visual padrão
+            if (isDouble) {
+                rotation = 90; // Dopples ficam em pé na linha horizontal
+            }
+
+            // Cria elemento DOM
+            const div = document.createElement('div');
+            div.className = `tile ${isDouble ? '' : 'horizontal'}`; // Classe CSS inverte W/H
+            
+            // Calcular avanço
+            // Se horizontal: width=80. Se vertical: width=40.
+            let stepX = isDouble ? TILE_W : TILE_L;
+            
+            // Lógica de quebra de linha (Snake)
+            // Se estamos indo para direita e passamos do limite
+            if (dir === 'RIGHT' && x > LIMIT_X_RIGHT) {
+                // Dobra para baixo
+                y += (TILE_L + GAP); // Desce uma linha
+                dir = 'LEFT'; // Agora vai para esquerda
+                // Ajuste fino para a curva ficar bonita (L shape)
+                // A peça da curva idealmente é rotacionada, mas aqui vamos apenas posicionar na nova linha
+            } 
+            else if (dir === 'LEFT' && x < LIMIT_X_LEFT) {
+                y += (TILE_L + GAP);
+                dir = 'RIGHT';
+            }
+
+            // Posicionar
+            div.style.transform = `translate(${x}px, ${y}px) rotate(${isDouble ? 0 : 0}deg)`;
+            
+            // Renderizar pontinhos
+            div.innerHTML = generateDots(piece.v1) + generateDots(piece.v2);
+            
+            container.appendChild(div);
+
+            // Avançar cursor para próxima peça
+            if (dir === 'RIGHT') {
+                x += (stepX + GAP);
+            } else {
+                x -= (stepX + GAP);
+            }
+        });
+    }
+
+    // Gerador de pontos HTML
+    function generateDots(value) {
+        let dotsHtml = '';
+        const positions = {
+            0: [],
+            1: [4],
+            2: [0, 8],
+            3: [0, 4, 8],
+            4: [0, 2, 6, 8],
+            5: [0, 2, 4, 6, 8],
+            6: [0, 2, 3, 5, 6, 8] // 6 clássico
+        };
+        
+        // Mapeamento grid 3x3 (0 a 8)
+        let grid = `<div class="tile-half">`;
+        for(let i=0; i<9; i++) {
+            let visibility = positions[value].includes(i) ? 'visible' : 'hidden';
+            grid += `<div class="dot" style="visibility:${visibility}"></div>`;
+        }
+        grid += `</div>`;
+        return grid;
+    }
+
+    function renderHand() {
+        const container = document.getElementById('player-hand');
+        container.innerHTML = '';
+        myHand.forEach(piece => {
+            const div = document.createElement('div');
+            div.className = 'hand-tile';
+            // Renderiza vertical na mão
+            div.innerHTML = generateDots(piece.v1) + '<div style="height:1px;background:#ccc;width:100%"></div>' + generateDots(piece.v2);
+            
+            div.onclick = () => tryPlayPiece(piece);
+            container.appendChild(div);
+        });
+    }
+
+    function tryPlayPiece(piece) {
+        if (gameState.players[gameState.currentTurnIndex]?.id !== myId) {
+            showToast("Não é sua vez!");
+            return;
+        }
+
+        // Verifica lados jogáveis
+        if (gameState.board.length === 0) {
+            playAction(piece, 'left'); // Tanto faz
+            return;
+        }
+
+        const leftVal = gameState.board[0].v1;
+        const rightVal = gameState.board[gameState.board.length-1].v2;
+
+        let canLeft = (piece.v1 === leftVal || piece.v2 === leftVal);
+        let canRight = (piece.v1 === rightVal || piece.v2 === rightVal);
+
+        if (canLeft && canRight && leftVal !== rightVal) {
+            // Ambiguidade: jogador deve escolher o lado.
+            // Para simplificar este código, jogamos na direita por padrão ou perguntamos.
+            if(confirm("Jogar na esquerda? (Cancelar para direita)")) {
+                playAction(piece, 'left');
+            } else {
+                playAction(piece, 'right');
+            }
+        } else if (canLeft) {
+            playAction(piece, 'left');
+        } else if (canRight) {
+            playAction(piece, 'right');
+        } else {
+            showToast("Essa peça não encaixa!");
+        }
+    }
+
+    function playAction(piece, side) {
+        if(isHost) hostPlayMove(piece, side);
+        else clientPlayMove(piece, side);
+    }
+
+    function updateStatus(msg) {
+        document.getElementById('status-msg').innerText = msg;
+    }
+
+    function showToast(msg) {
+        const t = document.getElementById('toast');
+        t.innerText = msg;
+        t.style.opacity = 1;
+        setTimeout(() => t.style.opacity = 0, 3000);
+    }
+
+    // Scroll automático para centralizar o jogo no início
+    window.onload = () => {
+        const board = document.getElementById('board-container');
+        board.scrollLeft = (board.scrollWidth - board.clientWidth) / 2;
+        board.scrollTop = (board.scrollHeight - board.clientHeight) / 2;
+    }
+
+</script>
+</body>
+</html>
